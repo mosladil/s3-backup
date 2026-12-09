@@ -1,0 +1,23 @@
+{
+  "fill" : {
+    "automatic-gradient" : "srgb:0.07000,0.19600,0.31000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        { "glass" : true, "image-name" : "acorn.svg", "name" : "acorn" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : true, "value" : 0.3 }
+    },
+    {
+      "layers" : [
+        { "glass" : true, "image-name" : "body.svg", "name" : "body" },
+        { "glass" : true, "image-name" : "tail.svg", "name" : "tail" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : true, "value" : 0.3 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}
