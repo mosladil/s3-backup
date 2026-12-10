@@ -15,8 +15,8 @@ struct SettingsView: View {
     @ViewState private var loaded = false
     /// False while the keys are still locked: the fields are hidden and Save leaves the keys alone.
     @ViewState private var secretsLoaded = false
-    @AppStorage(AppPreferences.showInDockKey) private var showInDock = true
-    @AppStorage(AppPreferences.showInMenuBarKey) private var showInMenuBar = true
+    @AppStorage(AppPreferences.showInDockKey, store: AppPreferences.defaults) private var showInDock = true
+    @AppStorage(AppPreferences.showInMenuBarKey, store: AppPreferences.defaults) private var showInMenuBar = true
 
     var body: some View {
         @Bindable var model = model
@@ -158,7 +158,7 @@ struct SettingsView: View {
     }
 
     private func loadSecrets() {
-        guard let secrets = SecretStore.unlocked else { return }
+        guard let secrets = model.isDemo ? DemoMode.secrets : SecretStore.unlocked else { return }
         secretsLoaded = true
         accessKeyID = secrets.accessKeyID
         secretAccessKey = secrets.secretAccessKey
@@ -174,7 +174,7 @@ struct SettingsView: View {
             flash("The two passwords don't match.")
             return false
         }
-        if secretsLoaded {
+        if secretsLoaded, !model.isDemo {
             do {
                 try SecretStore.save(Secrets(accessKeyID: accessKeyID.trimmed,
                                              secretAccessKey: secretAccessKey.trimmed,

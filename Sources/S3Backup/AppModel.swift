@@ -52,7 +52,12 @@ final class AppModel {
     var enabledSources: [BackupSource] { sources.filter { $0.isEnabled && $0.exists } }
     var lastRun: BackupRun? { history.first { $0.status != .running } }
     var lastSuccessfulRun: BackupRun? { history.first { $0.status == .succeeded || $0.status == .partial } }
-    var resticBinary: URL? { Restic.locate(customPath: resticPath) }
+    var resticBinary: URL? {
+        if isDemo { return URL(fileURLWithPath: DemoMode.resticPath) }
+        return Restic.locate(customPath: resticPath)
+    }
+    /// Demo mode: fictional data, no disk, secrets, restic or scheduler (see `DemoMode`).
+    let isDemo = DemoMode.isEnabled
     var queuedSourceIDs: Set<BackupSource.ID> { Set(queue.map(\.id)) }
 
     @ObservationIgnored private var backupTask: Task<Void, Never>?
@@ -68,6 +73,16 @@ final class AppModel {
     }
 
     init() {
+        if isDemo {
+            let demo = DemoData.make()
+            sources = demo.sources
+            history = demo.history
+            snapshots = demo.snapshots
+            s3 = DemoMode.s3
+            repositoryStatus = .ready
+            tick()
+            return
+        }
         load()
         // A run that was "running" when the app quit never finished.
         for i in history.indices where history[i].status == .running {
@@ -97,6 +112,7 @@ final class AppModel {
     }
 
     private func save() {
+        guard !isDemo else { return }
         let state = PersistedState(sources: sources, s3: s3, resticPath: resticPath, history: history)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -164,6 +180,7 @@ final class AppModel {
         self.resticPath = resticPath
         save()
         if repoChanged { snapshots = [] }
+        guard !isDemo else { return }
         Task { await checkRepository() }
     }
 
@@ -173,8 +190,9 @@ final class AppModel {
     }
 
     var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
+        get { isDemo ? false : SMAppService.mainApp.status == .enabled }
         set {
+            guard !isDemo else { return }
             do {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
@@ -189,6 +207,7 @@ final class AppModel {
     /// Returns false when the person cancelled.
     @discardableResult
     func unlockSecrets() async -> Bool {
+        if isDemo { return true }
         guard SecretStore.isLocked else { return true }
         let result = await Task.detached(priority: .userInitiated) {
             Result { try SecretStore.unlock(reason: "unlock your backup keys") }
@@ -214,6 +233,7 @@ final class AppModel {
     // MARK: restic environment
 
     func makeEnvironment() throws -> ResticEnvironment {
+        if isDemo { throw ResticError.missingSetting("Demo mode never runs restic, so this") }
         guard let binary = resticBinary else { throw ResticError.binaryNotFound }
         guard !s3.host.isEmpty else { throw ResticError.missingSetting("The S3 endpoint URL") }
         guard !s3.effectiveBucket.isEmpty else { throw ResticError.missingSetting("The bucket") }
@@ -228,6 +248,7 @@ final class AppModel {
     // MARK: Repository
 
     func checkRepository() async {
+        if isDemo { repositoryStatus = .ready; return }
         let env: ResticEnvironment
         do {
             env = try makeEnvironment()
@@ -259,7 +280,7 @@ final class AppModel {
     }
 
     func initializeRepository() async {
-        guard !isBusy else { return }
+        guard !isBusy, !isDemo else { return }
         lastError = nil
         isInitializing = true
         defer { isInitializing = false }
@@ -279,7 +300,7 @@ final class AppModel {
     // MARK: Snapshots, browsing and restore
 
     func refreshSnapshots() async {
-        guard !isLoadingSnapshots else { return }
+        guard !isLoadingSnapshots, !isDemo else { return }
         isLoadingSnapshots = true
         defer { isLoadingSnapshots = false }
         do {
@@ -298,6 +319,7 @@ final class AppModel {
 
     /// Lists the direct children of `directory` inside a snapshot.
     func listDirectory(snapshotID: String, directory: String) async throws -> [SnapshotNode] {
+        if isDemo { return DemoData.listing(of: directory) }
         let env = try makeEnvironment()
         let result = try await Restic.run(["ls", "--json", "--no-lock", snapshotID, directory], environment: env)
         guard result.exitCode == Restic.Exit.ok else {
@@ -317,6 +339,7 @@ final class AppModel {
     /// original folder structure under `target`, e.g. `target/Users/me/Documents/file.txt`.
     func restore(snapshotID: String, paths: [String], to target: URL) async throws {
         guard !isRestoring else { return }
+        if isDemo { throw ResticError.failed(code: 0, message: "Restoring is turned off in demo mode.") }
         isRestoring = true
         defer { isRestoring = false }
         let env = try makeEnvironment()
@@ -332,7 +355,7 @@ final class AppModel {
 
     /// Queues sources for backup. `nil` means every enabled source.
     func startBackup(sourceIDs: [BackupSource.ID]? = nil, trigger: RunTrigger = .manual) {
-        guard !isInitializing, !isRestoring else { return }
+        guard !isInitializing, !isRestoring, !isDemo else { return }
         let ids = sourceIDs ?? enabledSources.map(\.id)
         let pending = queuedSourceIDs.union(currentRun?.sourceID.map { [$0] } ?? [])
         for id in ids where !pending.contains(id) {
@@ -454,6 +477,7 @@ final class AppModel {
     /// Checks once a minute which sources are due. Polling (instead of one long sleep)
     /// keeps the schedule right after the Mac wakes from sleep.
     func startScheduler() {
+        guard !isDemo else { return }
         schedulerTask?.cancel()
         firstScheduledRun = Date().addingTimeInterval(120)
         schedulerTask = Task { [weak self] in
@@ -490,7 +514,7 @@ final class AppModel {
             next = min(next ?? date, max(date, now))
         }
         nextRunDate = next
-        if !due.isEmpty, repositoryStatus == .ready {
+        if !due.isEmpty, repositoryStatus == .ready, !isDemo {
             startBackup(sourceIDs: due, trigger: .scheduled)
         }
     }

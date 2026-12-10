@@ -11,8 +11,9 @@ struct BackupSource: Identifiable, Codable, Hashable {
     var schedule: ScheduleInterval = .daily
 
     var name: String { URL(fileURLWithPath: path).lastPathComponent }
-    var exists: Bool { FileManager.default.fileExists(atPath: path) }
+    var exists: Bool { DemoMode.isEnabled || FileManager.default.fileExists(atPath: path) }
     var isDirectory: Bool {
+        if DemoMode.isEnabled { return URL(fileURLWithPath: path).pathExtension.isEmpty }
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) ? isDir.boolValue : true
     }
@@ -205,6 +206,11 @@ struct Snapshot: Decodable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey { case id, shortId, time, paths, hostname, tags, summary }
+
+    init(id: String, time: Date, paths: [String], hostname: String, tags: [String]?, summary: Summary?) {
+        self.id = id; shortID = String(id.prefix(8)); self.time = time
+        self.paths = paths; self.hostname = hostname; self.tags = tags; self.summary = summary
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

@@ -5,7 +5,7 @@ import SwiftUI
 struct S3BackupApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @ViewState private var model = AppModel()
-    @AppStorage(AppPreferences.showInMenuBarKey) private var showInMenuBar = true
+    @AppStorage(AppPreferences.showInMenuBarKey, store: AppPreferences.defaults) private var showInMenuBar = true
 
     var body: some Scene {
         Window("S3 Backup", id: AppPreferences.mainWindowID) {
@@ -42,8 +42,11 @@ enum AppPreferences {
     static let showInDockKey = "showInDock"
     static let showInMenuBarKey = "showInMenuBar"
 
+    /// Demo mode keeps its preferences in a suite of its own, so the real ones stay untouched.
+    nonisolated(unsafe) static let defaults: UserDefaults =
+        DemoMode.isEnabled ? UserDefaults(suiteName: "cz.osladil.S3Backup.demo") ?? .standard : .standard
+
     static var showInDock: Bool {
-        let defaults = UserDefaults.standard
         let dock = defaults.object(forKey: showInDockKey) as? Bool ?? true
         let menuBar = defaults.object(forKey: showInMenuBarKey) as? Bool ?? true
         return dock || !menuBar  // never hide both icons
@@ -83,6 +86,26 @@ extension View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// In demo mode, the app's own UserDefaults as they were at launch (window frames and the like
+    /// that AppKit writes there), put back when the app quits.
+    private var savedDefaults: [String: Any]?
+    private var hadDefaults = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard DemoMode.isEnabled, let id = Bundle.main.bundleIdentifier else { return }
+        savedDefaults = UserDefaults.standard.persistentDomain(forName: id)
+        hadDefaults = savedDefaults != nil
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        guard DemoMode.isEnabled, let id = Bundle.main.bundleIdentifier else { return }
+        if hadDefaults, let savedDefaults {
+            UserDefaults.standard.setPersistentDomain(savedDefaults, forName: id)
+        } else {
+            UserDefaults.standard.removePersistentDomain(forName: id)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let launchedAsLoginItem = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
